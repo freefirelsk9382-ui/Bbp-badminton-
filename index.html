@@ -1,0 +1,850 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Badminton Live Scoreboard — PRISM Live & OBS Ready</title>
+  <!-- PeerJS for wireless 2-phone remote sync (gracefully skipped if offline) -->
+  <script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.5/dist/peerjs.min.js" defer></script>
+  <style>
+    :root {
+      --p1-accent: #38bdf8;
+      --p2-accent: #fb7185;
+      --gold: #fbbf24;
+      --emerald: #34d399;
+      --crimson: #ef4444;
+      --glass-bg: rgba(10, 15, 28, 0.92);
+      --glass-border: rgba(255, 255, 255, 0.16);
+      --solid-bg: #0b101c;
+      --text-main: #f8fafc;
+      --text-muted: #94a3b8;
+      --text-dim: #475569;
+      --font-sans: "Segoe UI", system-ui, -apple-system, BlinkMacSystemFont, Roboto, Helvetica, Arial, sans-serif;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    html, body {
+      width: 100%;
+      min-height: 100%;
+      font-family: var(--font-sans);
+      color: var(--text-main);
+      user-select: none;
+      overflow-x: hidden;
+    }
+
+    /* Background Modes */
+    body.bg-studio {
+      background:
+        radial-gradient(circle at 20% 15%, rgba(56, 189, 248, 0.1), transparent 45%),
+        radial-gradient(circle at 80% 85%, rgba(251, 113, 133, 0.08), transparent 45%),
+        linear-gradient(180deg, #090e1a 0%, #050811 100%);
+    }
+
+    body.bg-transparent {
+      background: transparent !important;
+    }
+
+    body.bg-chroma {
+      background: #00FF00 !important;
+    }
+
+    /* PRISM Overlay-Only Mode (for PRISM Web Widget) */
+    body.is-overlay-mode {
+      overflow: hidden;
+      background: transparent !important;
+    }
+
+    body.is-overlay-mode.bg-chroma {
+      background: #00FF00 !important;
+    }
+
+    body.is-overlay-mode .control-panel,
+    body.is-overlay-mode .mobile-controls-wrapper {
+      display: none !important;
+    }
+
+    body.is-overlay-mode .stage {
+      padding: 4px;
+      height: 100vh;
+    }
+
+    body.is-overlay-mode .overlay-anchor {
+      position: relative;
+      top: 0 !important;
+      left: 0 !important;
+      bottom: auto !important;
+      transform: none !important;
+      width: 100%;
+      display: flex;
+      justify-content: flex-start;
+    }
+
+    /* Main Layout */
+    .app-shell {
+      display: flex;
+      flex-direction: column;
+      min-height: 100vh;
+      width: 100%;
+    }
+
+    .stage {
+      position: relative;
+      width: 100%;
+      padding: 16px;
+      display: flex;
+      justify-content: center;
+      pointer-events: none;
+    }
+
+    .overlay-anchor {
+      pointer-events: auto;
+      width: 100%;
+      max-width: 580px;
+      transition: all 0.25s cubic-bezier(0.22, 1, 0.36, 1);
+      z-index: 20;
+    }
+
+    /* Desktop Positioning when Controls are Hidden */
+    @media (min-width: 840px) {
+      body:not(.is-overlay-mode).controls-hidden .stage {
+        height: 100vh;
+        display: block;
+        padding: 0;
+      }
+      body:not(.is-overlay-mode).controls-hidden .overlay-anchor {
+        position: fixed;
+        width: auto;
+        min-width: 500px;
+      }
+      body:not(.is-overlay-mode).controls-hidden .overlay-anchor.pos-top-left {
+        top: 28px;
+        left: 28px;
+      }
+      body:not(.is-overlay-mode).controls-hidden .overlay-anchor.pos-bottom-left {
+        bottom: 28px;
+        left: 28px;
+      }
+      body:not(.is-overlay-mode).controls-hidden .overlay-anchor.pos-bottom-center {
+        bottom: 28px;
+        left: 50%;
+        transform: translateX(-50%);
+      }
+    }
+
+    /* Broadcast Scorebug */
+    .scorebug {
+      display: flex;
+      flex-direction: column;
+      width: 100%;
+      border-radius: 12px;
+      overflow: hidden;
+      background: var(--glass-bg);
+      border: 1px solid var(--glass-border);
+      box-shadow: 0 14px 36px rgba(0, 0, 0, 0.52);
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+    }
+
+    body.bg-chroma .scorebug {
+      background: var(--solid-bg);
+      border: 2px solid #1e293b;
+      box-shadow: none;
+      backdrop-filter: none;
+      -webkit-backdrop-filter: none;
+    }
+
+    .scorebug-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 6px 12px;
+      background: rgba(255, 255, 255, 0.05);
+      border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+      font-size: 10px;
+      font-weight: 700;
+      letter-spacing: 0.07em;
+      text-transform: uppercase;
+      color: var(--text-muted);
+    }
+
+    body.bg-chroma .scorebug-header {
+      background: #111827;
+    }
+
+    .header-left {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      min-width: 0;
+    }
+
+    #overlayMatchLabel {
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .live-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--emerald);
+      box-shadow: 0 0 8px var(--emerald);
+      flex-shrink: 0;
+    }
+
+    body.bg-chroma .live-dot {
+      box-shadow: none;
+    }
+
+    .header-status {
+      color: #e2e8f0;
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      flex-shrink: 0;
+    }
+
+    .status-pill {
+      padding: 2px 6px;
+      border-radius: 4px;
+      font-size: 9px;
+      font-weight: 800;
+      letter-spacing: 0.06em;
+      background: rgba(255, 255, 255, 0.1);
+      color: var(--text-main);
+    }
+
+    .status-pill.deuce {
+      background: rgba(251, 191, 36, 0.22);
+      color: var(--gold);
+      border: 1px solid rgba(251, 191, 36, 0.45);
+    }
+
+    .status-pill.final {
+      background: rgba(52, 211, 153, 0.22);
+      color: var(--emerald);
+      border: 1px solid rgba(52, 211, 153, 0.45);
+    }
+
+    /* Player Rows */
+    .player-row {
+      display: flex;
+      align-items: center;
+      height: 50px;
+      border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+      transition: background 0.2s ease;
+    }
+
+    .player-row:last-child {
+      border-bottom: none;
+    }
+
+    .player-row.is-winner {
+      background: rgba(52, 211, 153, 0.1);
+    }
+
+    .accent-bar {
+      width: 5px;
+      height: 100%;
+      flex-shrink: 0;
+    }
+
+    .row-p1 .accent-bar { background: var(--p1-accent); }
+    .row-p2 .accent-bar { background: var(--p2-accent); }
+
+    .games-pips {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      padding: 0 8px;
+      flex-shrink: 0;
+    }
+
+    .pip {
+      width: 5px;
+      height: 11px;
+      border-radius: 2px;
+      background: rgba(255, 255, 255, 0.14);
+      transition: all 0.2s ease;
+    }
+
+    .pip.won {
+      background: var(--gold);
+      box-shadow: 0 0 7px rgba(251, 191, 36, 0.55);
+    }
+
+    body.bg-chroma .pip.won {
+      box-shadow: none;
+    }
+
+    .tag-badge {
+      min-width: 38px;
+      padding: 3px 5px;
+      border-radius: 5px;
+      background: rgba(255, 255, 255, 0.09);
+      border: 1px solid rgba(255, 255, 255, 0.1);
+      font-size: 10px;
+      font-weight: 800;
+      letter-spacing: 0.05em;
+      text-align: center;
+      color: #cbd5e1;
+      text-transform: uppercase;
+      flex-shrink: 0;
+    }
+
+    body.bg-chroma .tag-badge {
+      background: #1e293b;
+    }
+
+    .player-info {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      flex: 1;
+      min-width: 0;
+      padding: 0 8px;
+      overflow: hidden;
+    }
+
+    .player-name {
+      font-size: 15px;
+      font-weight: 700;
+      letter-spacing: 0.02em;
+      color: var(--text-main);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      text-transform: uppercase;
+    }
+
+    .point-badge {
+      padding: 2px 6px;
+      border-radius: 4px;
+      font-size: 9px;
+      font-weight: 800;
+      letter-spacing: 0.05em;
+      text-transform: uppercase;
+      flex-shrink: 0;
+      display: none;
+      animation: badgePulse 1.4s ease-in-out infinite;
+    }
+
+    .point-badge.visible { display: inline-flex; align-items: center; }
+    .point-badge.game-pt {
+      background: rgba(251, 191, 36, 0.22);
+      color: var(--gold);
+      border: 1px solid rgba(251, 191, 36, 0.55);
+    }
+    .point-badge.match-pt {
+      background: rgba(239, 68, 68, 0.26);
+      color: #fca5a5;
+      border: 1px solid rgba(239, 68, 68, 0.65);
+    }
+    .point-badge.winner-pt {
+      background: rgba(52, 211, 153, 0.22);
+      color: var(--emerald);
+      border: 1px solid rgba(52, 211, 153, 0.55);
+      animation: none;
+    }
+
+    @keyframes badgePulse {
+      0%, 100% { opacity: 1; }
+      50% { opacity: 0.62; }
+    }
+
+    /* Shuttlecock Serve Indicator */
+    .serve-slot {
+      width: 28px;
+      height: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+
+    .shuttle-icon {
+      width: 18px;
+      height: 18px;
+      opacity: 0;
+      transform: scale(0.75) rotate(-15deg);
+      transition: all 0.2s cubic-bezier(0.22, 1, 0.36, 1);
+      color: var(--gold);
+      filter: drop-shadow(0 0 5px rgba(251, 191, 36, 0.5));
+    }
+
+    body.bg-chroma .shuttle-icon { filter: none; }
+
+    .player-row.is-serving .shuttle-icon {
+      opacity: 1;
+      transform: scale(1) rotate(0deg);
+    }
+
+    /* Set Columns */
+    .sets-strip {
+      display: flex;
+      align-items: stretch;
+      height: 100%;
+      background: rgba(0, 0, 0, 0.26);
+      border-left: 1px solid rgba(255, 255, 255, 0.08);
+      flex-shrink: 0;
+    }
+
+    body.bg-chroma .sets-strip { background: #0f172a; }
+
+    .set-cell {
+      width: 38px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      font-variant-numeric: tabular-nums;
+      border-left: 1px solid rgba(255, 255, 255, 0.06);
+      position: relative;
+      transition: background 0.2s ease, width 0.2s ease;
+    }
+
+    .set-cell:first-child { border-left: none; }
+
+    .set-cell .set-num {
+      font-size: 17px;
+      font-weight: 700;
+      color: var(--text-dim);
+      line-height: 1;
+      margin-top: 4px;
+    }
+
+    .set-cell.completed .set-num {
+      font-size: 16px;
+      color: var(--text-muted);
+    }
+
+    .set-cell.completed.set-row-won .set-num {
+      color: #ffffff;
+      font-weight: 800;
+    }
+
+    .set-cell.active {
+      width: 50px;
+      background: rgba(255, 255, 255, 0.1);
+    }
+
+    body.bg-chroma .set-cell.active { background: #1e293b; }
+
+    .set-cell.active .set-num {
+      font-size: 24px;
+      font-weight: 800;
+      color: #ffffff;
+    }
+
+    .set-cell.active.pop .set-num {
+      animation: scorePop 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+
+    @keyframes scorePop {
+      0% { transform: scale(1); }
+      45% { transform: scale(1.26); color: var(--gold); }
+      100% { transform: scale(1); }
+    }
+
+    .set-sublabel {
+      position: absolute;
+      top: 3px;
+      font-size: 7px;
+      font-weight: 800;
+      letter-spacing: 0.07em;
+      color: var(--text-dim);
+      text-transform: uppercase;
+    }
+
+    .set-cell.active .set-sublabel { color: var(--p1-accent); }
+
+    @media (min-width: 520px) {
+      .player-row { height: 54px; }
+      .player-name { font-size: 17px; }
+      .tag-badge { min-width: 44px; font-size: 11px; }
+      .set-cell { width: 46px; }
+      .set-cell.active { width: 60px; }
+      .set-cell.active .set-num { font-size: 27px; }
+      .serve-slot { width: 34px; }
+    }
+
+    /* Controls Container (Mobile-First + Desktop) */
+    .mobile-controls-wrapper {
+      width: 100%;
+      max-width: 980px;
+      margin: 0 auto;
+      padding: 0 12px 24px;
+      transition: opacity 0.2s ease;
+    }
+
+    body.controls-hidden .mobile-controls-wrapper {
+      display: none;
+    }
+
+    .control-panel {
+      background: rgba(15, 23, 42, 0.94);
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      border-radius: 14px;
+      padding: 14px;
+      box-shadow: 0 16px 40px rgba(0, 0, 0, 0.55);
+      backdrop-filter: blur(16px);
+      -webkit-backdrop-filter: blur(16px);
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    /* PRISM Live Sync Bar */
+    .prism-bar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      background: linear-gradient(135deg, rgba(56, 189, 248, 0.14), rgba(168, 85, 247, 0.12));
+      border: 1px solid rgba(56, 189, 248, 0.35);
+      border-radius: 10px;
+      padding: 10px 12px;
+    }
+
+    .prism-info {
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+    }
+
+    .prism-title {
+      font-size: 12px;
+      font-weight: 800;
+      color: #e0f2fe;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .sync-badge {
+      font-size: 10px;
+      font-weight: 700;
+      padding: 2px 7px;
+      border-radius: 99px;
+      background: rgba(255, 255, 255, 0.1);
+      color: #cbd5e1;
+    }
+
+    .sync-badge.connected {
+      background: rgba(52, 211, 153, 0.22);
+      color: #6ee7b7;
+      border: 1px solid rgba(52, 211, 153, 0.45);
+    }
+
+    .prism-sub {
+      font-size: 11px;
+      color: var(--text-muted);
+    }
+
+    .prism-actions {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .room-input {
+      width: 82px;
+      text-align: center;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-weight: 800;
+      letter-spacing: 0.12em;
+      text-transform: uppercase;
+    }
+
+    .btn-prism-copy {
+      background: linear-gradient(135deg, #0284c7, #2563eb);
+      border-color: rgba(125, 211, 252, 0.5);
+      color: #ffffff;
+      padding: 8px 12px;
+    }
+
+    .btn-prism-copy:hover:not(:disabled) {
+      background: linear-gradient(135deg, #0ea5e9, #3b82f6);
+    }
+
+    /* Controls Grid */
+    .ctrl-main {
+      display: grid;
+      grid-template-columns: 1fr;
+      gap: 12px;
+    }
+
+    @media (min-width: 780px) {
+      .ctrl-main {
+        grid-template-columns: 1fr 185px 1fr;
+      }
+    }
+
+    .player-card {
+      background: rgba(255, 255, 255, 0.04);
+      border: 1px solid rgba(255, 255, 255, 0.09);
+      border-radius: 10px;
+      padding: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .player-card.p1 { border-top: 3px solid var(--p1-accent); }
+    .player-card.p2 { border-top: 3px solid var(--p2-accent); }
+
+    .input-row {
+      display: flex;
+      gap: 8px;
+    }
+
+    input[type="text"] {
+      background: rgba(0, 0, 0, 0.38);
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      border-radius: 8px;
+      color: var(--text-main);
+      font-family: inherit;
+      font-size: 13px;
+      font-weight: 600;
+      padding: 8px 10px;
+      outline: none;
+    }
+
+    input[type="text"]:focus {
+      border-color: var(--p1-accent);
+    }
+
+    .input-tag {
+      width: 66px;
+      text-transform: uppercase;
+      text-align: center;
+      font-weight: 700;
+    }
+
+    .input-name {
+      flex: 1;
+      min-width: 0;
+    }
+
+    .score-actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .ctrl-score-readout {
+      font-size: 28px;
+      font-weight: 800;
+      font-variant-numeric: tabular-nums;
+      min-width: 44px;
+      text-align: center;
+      color: #ffffff;
+    }
+
+    button {
+      font-family: inherit;
+      font-size: 12px;
+      font-weight: 700;
+      border-radius: 8px;
+      border: 1px solid rgba(255, 255, 255, 0.15);
+      background: rgba(255, 255, 255, 0.08);
+      color: var(--text-main);
+      padding: 8px 12px;
+      cursor: pointer;
+      transition: all 0.12s ease;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+    }
+
+    button:hover:not(:disabled) {
+      background: rgba(255, 255, 255, 0.16);
+    }
+
+    button:active:not(:disabled) {
+      transform: scale(0.97);
+    }
+
+    button:disabled {
+      opacity: 0.4;
+      cursor: not-allowed;
+    }
+
+    button.active {
+      background: rgba(56, 189, 248, 0.24);
+      border-color: var(--p1-accent);
+      color: #e0f2fe;
+    }
+
+    .btn-plus {
+      flex: 1;
+      min-height: 48px;
+      font-size: 17px;
+      font-weight: 800;
+      background: rgba(52, 211, 153, 0.2);
+      border-color: rgba(52, 211, 153, 0.48);
+      color: #a7f3d0;
+    }
+
+    .btn-minus {
+      width: 52px;
+      min-height: 48px;
+      font-size: 16px;
+      background: rgba(239, 68, 68, 0.15);
+      border-color: rgba(239, 68, 68, 0.38);
+      color: #fecaca;
+    }
+
+    .btn-serve {
+      min-height: 48px;
+    }
+
+    .center-controls {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+    }
+
+    @media (min-width: 780px) {
+      .center-controls {
+        display: flex;
+        flex-direction: column;
+        justify-content: space-between;
+      }
+    }
+
+    .btn-next-game {
+      background: rgba(251, 191, 36, 0.2);
+      border-color: rgba(251, 191, 36, 0.5);
+      color: #fde68a;
+      min-height: 42px;
+    }
+
+    .btn-next-game.ready {
+      background: rgba(251, 191, 36, 0.35);
+      border-color: var(--gold);
+      box-shadow: 0 0 14px rgba(251, 191, 36, 0.3);
+      animation: badgePulse 1.3s ease-in-out infinite;
+    }
+
+    .btn-reset {
+      color: #fca5a5;
+      border-color: rgba(239, 68, 68, 0.35);
+    }
+
+    /* Settings Row */
+    .ctrl-settings {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding-top: 10px;
+      border-top: 1px solid rgba(255, 255, 255, 0.08);
+    }
+
+    .ctrl-group {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .ctrl-label {
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.05em;
+      text-transform: uppercase;
+      color: var(--text-muted);
+    }
+
+    .checkbox-label {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      cursor: pointer;
+      color: #cbd5e1;
+      font-size: 12px;
+      font-weight: 600;
+    }
+
+    .checkbox-label input {
+      accent-color: var(--p1-accent);
+      width: 15px;
+      height: 15px;
+    }
+
+    /* Floating Restore Button (for single-device clean view without keyboard) */
+    .floating-restore {
+      position: fixed;
+      bottom: 14px;
+      right: 14px;
+      z-index: 60;
+      background: rgba(15, 23, 42, 0.85);
+      border: 1px solid rgba(255, 255, 255, 0.2);
+      padding: 8px 12px;
+      border-radius: 99px;
+      font-size: 12px;
+      display: none;
+    }
+
+    body:not(.is-overlay-mode).controls-hidden .floating-restore {
+      display: inline-flex;
+    }
+
+    /* Toast */
+    .toast {
+      position: fixed;
+      top: 16px;
+      right: 16px;
+      background: rgba(15, 23, 42, 0.95);
+      color: #f8fafc;
+      border: 1px solid rgba(56, 189, 248, 0.4);
+      padding: 9px 14px;
+      border-radius: 8px;
+      font-size: 12px;
+      font-weight: 600;
+      opacity: 0;
+      transform: translateY(-8px);
+      transition: all 0.2s ease;
+      pointer-events: none;
+      z-index: 100;
+    }
+
+    .toast.show {
+      opacity: 1;
+      transform: translateY(0);
+    }
+  </style>
+</head>
+<body class="bg-studio">
+  <div class="app-shell">
+    <!-- Broadcast Overlay Stage -->
+    <div class="stage">
+      <div id="overlayAnchor" class="overlay-anchor pos-top-left">
+        <div class="scorebug" role="region" aria-label="Badminton Live Scoreboard">
+          <div class="scorebug-header">
+            <div class="header-left">
+              <span class="live-dot"></span>
+              <span id="overlayMatchLabel">BWF WORLD TOUR • COURT 1</span>
+            </div>
+            <div class="header-status">
+              <span id="overlayGameLabel">GAME 1 OF 3</span>
+              <span id="overlayStatusPill" class="status-pill" style="display:none;"></span>
+            </div>
+          </div>
+
+          <!-- Player 1 Row -->
+          <div id="rowP1" class="player-row row-p1 is-serving">
+    
